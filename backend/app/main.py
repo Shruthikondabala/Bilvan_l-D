@@ -15,6 +15,21 @@ async def lifespan(app: FastAPI):
     from app.core.database import Base
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Add columns introduced after initial schema creation (idempotent)
+        await conn.execute(text(
+            "ALTER TABLE sessions "
+            "ADD COLUMN IF NOT EXISTS qr_token VARCHAR(64) UNIQUE, "
+            "ADD COLUMN IF NOT EXISTS google_form_url VARCHAR(500), "
+            "ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT FALSE"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE assessments "
+            "ADD COLUMN IF NOT EXISTS session_id UUID REFERENCES sessions(id) ON DELETE SET NULL, "
+            "ADD COLUMN IF NOT EXISTS available_until TIMESTAMP WITH TIME ZONE"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE notes ADD COLUMN IF NOT EXISTS content_md TEXT"
+        ))
 
     await _seed_admin()
     from app.services.storage import ensure_bucket

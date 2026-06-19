@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid
+from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -15,6 +15,7 @@ class Note(Base):
     technology: Mapped[str | None] = mapped_column(String(100), nullable=True)
     source_file_url: Mapped[str] = mapped_column(String(500))
     generated_doc_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_md: Mapped[str | None] = mapped_column(Text, nullable=True)
     folder: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="processing")  # processing | ready | failed
     created_at: Mapped[datetime] = mapped_column(

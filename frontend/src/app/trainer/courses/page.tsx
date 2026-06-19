@@ -9,6 +9,7 @@ interface Course {
   title: string;
   technology: string;
   status: string;
+  has_review_comments: boolean;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -62,9 +63,15 @@ export default function MyCoursesPage() {
                 <div className="font-medium text-gray-900">{c.title}</div>
                 <div className="text-sm text-gray-400 mt-0.5">{c.technology}</div>
               </div>
-              <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLES[c.status] || "bg-gray-100 text-gray-600"}`}>
-                {c.status.replace("_", " ")}
-              </span>
+              {c.status === "draft" && c.has_review_comments ? (
+                <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-orange-100 text-orange-700">
+                  Changes Requested
+                </span>
+              ) : (
+                <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLES[c.status] || "bg-gray-100 text-gray-600"}`}>
+                  {c.status.replace("_", " ")}
+                </span>
+              )}
             </div>
           ))}
         </div>

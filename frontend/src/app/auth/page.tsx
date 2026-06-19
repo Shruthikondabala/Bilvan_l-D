@@ -71,7 +71,7 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50">
+    <div className="auth-shell min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50">
       <div className="w-full max-w-sm">
         {/* Logo / brand */}
         <div className="text-center mb-8">
@@ -82,6 +82,16 @@ export default function AuthPage() {
           </div>
           <h1 className="text-2xl font-bold text-gray-900">Bilvantis L&D</h1>
           <p className="text-sm text-gray-500 mt-1">Your learning portal</p>
+          <div className="auth-story">
+            <h2>Upskill your team.<br /><span>Track every step.</span></h2>
+            <p>Your organisation&apos;s central hub for training sessions, assessments, feedback, and attendance — all in one place.</p>
+            <ul>
+              <li>Register and attend training sessions</li>
+              <li>Track attendance and learning progress</li>
+              <li>Assessments with instant scoring</li>
+              <li>AI-powered feedback summaries</li>
+            </ul>
+          </div>
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">

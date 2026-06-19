@@ -66,6 +66,7 @@ async def _enhance_note(note_id: str, s3_key: str, file_type: str):
 
             note.technology = technology
             note.folder = folder
+            note.content_md = content_md
             note.generated_doc_url = doc_key
             note.status = "ready"
             await db.commit()

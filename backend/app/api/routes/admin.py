@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.deps import require_admin
 from app.models.course import Course, CourseStatus
 from app.models.group import Group, GroupMembership
+from app.models.notification import Notification
 from app.models.review import Invitation, ReviewComment
 from app.models.user import User, UserRole
 from app.workers.tasks.email_tasks import send_invitation_email
@@ -121,26 +122,180 @@ async def list_employees(admin: User = Depends(require_admin), db: AsyncSession 
     return [{"id": str(u.id), "name": u.name, "email": u.email} for u in result.scalars()]
 
 
+# --- Attendance (admin view) ---
+
+@router.get("/attendance")
+async def admin_attendance(admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    from app.models.attendance import Attendance
+    from app.models.course import Module, Session
+
+    # All non-draft courses
+    courses_result = await db.execute(
+        select(Course)
+        .where(Course.status != CourseStatus.draft)
+        .order_by(Course.created_at.desc())
+    )
+    courses = courses_result.scalars().all()
+
+    output = []
+    for course in courses:
+        trainer_result = await db.execute(select(User).where(User.id == course.trainer_id))
+        trainer = trainer_result.scalar_one_or_none()
+
+        # Collect all sessions across all modules, in order
+        modules_result = await db.execute(
+            select(Module).where(Module.course_id == course.id).order_by(Module.order)
+        )
+        sessions_flat = []
+        for module in modules_result.scalars():
+            sessions_result = await db.execute(
+                select(Session).where(Session.module_id == module.id).order_by(Session.order)
+            )
+            for s in sessions_result.scalars():
+                sessions_flat.append({
+                    "id": str(s.id),
+                    "title": s.title,
+                    "order": s.order,
+                    "module_title": module.title,
+                })
+
+        session_ids = [s["id"] for s in sessions_flat]
+
+        # All enrolled employees
+        from app.models.enrollment import Enrollment
+        enrolled_result = await db.execute(
+            select(Enrollment).where(Enrollment.course_id == course.id)
+        )
+        enrolled = enrolled_result.scalars().all()
+        employee_ids = [e.employee_id for e in enrolled]
+
+        # Fetch attendance records for all sessions × employees
+        attendance_map: dict[tuple, str] = {}
+        if session_ids and employee_ids:
+            import uuid as _uuid
+            session_uuids = [_uuid.UUID(sid) for sid in session_ids]
+            att_result = await db.execute(
+                select(Attendance).where(
+                    Attendance.session_id.in_(session_uuids),
+                    Attendance.employee_id.in_(employee_ids),
+                )
+            )
+            for a in att_result.scalars():
+                attendance_map[(str(a.employee_id), str(a.session_id))] = a.status
+
+        # Build employee rows
+        employees_data = []
+        total_present = 0
+        total_absent = 0
+        for emp_id in employee_ids:
+            emp_result = await db.execute(select(User).where(User.id == emp_id))
+            emp = emp_result.scalar_one_or_none()
+            if not emp:
+                continue
+            per_session = {}
+            emp_present = 0
+            emp_absent = 0
+            for sid in session_ids:
+                status = attendance_map.get((str(emp_id), sid))
+                per_session[sid] = status  # "present" | "absent" | None
+                if status == "present":
+                    emp_present += 1
+                    total_present += 1
+                elif status == "absent":
+                    emp_absent += 1
+                    total_absent += 1
+            employees_data.append({
+                "id": str(emp.id),
+                "name": emp.name,
+                "email": emp.email,
+                "attendance": per_session,
+                "present_count": emp_present,
+                "absent_count": emp_absent,
+            })
+
+        output.append({
+            "course_id": str(course.id),
+            "course_title": course.title,
+            "course_status": course.status,
+            "course_technology": course.technology,
+            "trainer_name": trainer.name if trainer else "Unknown",
+            "sessions": sessions_flat,
+            "employees": employees_data,
+            "total_present": total_present,
+            "total_absent": total_absent,
+        })
+
+    return output
+
+
 # --- Feedback summaries (admin view) ---
 
 @router.get("/feedback")
 async def list_feedback_summaries(admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    from app.models.feedback import AIFeedbackSummary
-    result = await db.execute(select(AIFeedbackSummary))
-    summaries = result.scalars().all()
+    from app.models.feedback import AIFeedbackSummary, CourseFeedback
+
+    # Collect all course IDs that have any feedback (raw or AI summary)
+    raw_result = await db.execute(select(CourseFeedback))
+    raw_all = raw_result.scalars().all()
+
+    summary_result = await db.execute(select(AIFeedbackSummary))
+    summaries_all = summary_result.scalars().all()
+
+    course_ids: set = set()
+    for f in raw_all:
+        course_ids.add(f.course_id)
+    for s in summaries_all:
+        course_ids.add(s.course_id)
+
+    # Index for fast lookup
+    raw_by_course: dict = {}
+    for f in raw_all:
+        raw_by_course.setdefault(f.course_id, []).append(f)
+
+    summary_by_course: dict = {s.course_id: s for s in summaries_all}
+
     out = []
-    for s in summaries:
-        course_result = await db.execute(select(Course).where(Course.id == s.course_id))
+    for course_id in course_ids:
+        course_result = await db.execute(select(Course).where(Course.id == course_id))
         course = course_result.scalar_one_or_none()
+
+        raw_entries = raw_by_course.get(course_id, [])
+        ai_summary = summary_by_course.get(course_id)
+
+        # Build anonymous feedback entries (never expose employee_id)
+        entries = []
+        rating_totals: dict[str, float] = {}
+        rating_counts: dict[str, int] = {}
+        for f in raw_entries:
+            entries.append({
+                "ratings": f.ratings,
+                "comments": f.comments,
+                "submitted_at": str(f.submitted_at),
+            })
+            for key, val in (f.ratings or {}).items():
+                rating_totals[key] = rating_totals.get(key, 0) + val
+                rating_counts[key] = rating_counts.get(key, 0) + 1
+
+        avg_ratings = {
+            key: round(rating_totals[key] / rating_counts[key], 1)
+            for key in rating_totals
+        }
+
         out.append({
-            "course_id": str(s.course_id),
+            "course_id": str(course_id),
             "course_title": course.title if course else "Unknown",
-            "sentiment": s.sentiment,
-            "themes": s.themes,
-            "strengths": s.strengths,
-            "improvements": s.improvements,
-            "generated_at": str(s.generated_at),
+            "feedback_count": len(entries),
+            "avg_ratings": avg_ratings,
+            "entries": entries,
+            "ai_summary": {
+                "sentiment": ai_summary.sentiment,
+                "themes": ai_summary.themes,
+                "strengths": ai_summary.strengths,
+                "improvements": ai_summary.improvements,
+                "generated_at": str(ai_summary.generated_at),
+            } if ai_summary else None,
         })
+
     return out
 
 
@@ -148,7 +303,11 @@ async def list_feedback_summaries(admin: User = Depends(require_admin), db: Asyn
 
 @router.get("/courses")
 async def list_courses(admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Course).order_by(Course.created_at.desc()))
+    result = await db.execute(
+        select(Course)
+        .where(Course.status != CourseStatus.draft)
+        .order_by(Course.created_at.desc())
+    )
     courses = result.scalars().all()
     out = []
     for c in courses:
@@ -168,7 +327,7 @@ async def get_course(course_id: uuid.UUID, admin: User = Depends(require_admin),
     from app.models.course import Module, Session
     result = await db.execute(select(Course).where(Course.id == course_id))
     course = result.scalar_one_or_none()
-    if not course:
+    if not course or course.status == CourseStatus.draft:
         raise HTTPException(status_code=404, detail="Course not found")
 
     trainer_result = await db.execute(select(User).where(User.id == course.trainer_id))
@@ -246,6 +405,15 @@ async def review_course(
         course.status = CourseStatus.draft
         if body.comment:
             db.add(ReviewComment(course_id=course_id, admin_id=admin.id, body=body.comment))
+        db.add(Notification(
+            user_id=course.trainer_id,
+            type="review_update",
+            payload={
+                "course_id": str(course_id),
+                "course_title": course.title,
+                "message": f'Admin sent "{course.title}" back for changes. Please review the feedback and resubmit.',
+            },
+        ))
     else:
         raise HTTPException(status_code=400, detail="action must be 'approve' or 'request_changes'")
 

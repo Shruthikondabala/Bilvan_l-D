@@ -51,6 +51,12 @@ def upload_file(file_bytes: bytes, key: str, content_type: str = "application/oc
     return get_presigned_url(key)
 
 
+def get_file_stream(key: str):
+    """Return the boto3 streaming body for a given S3 key."""
+    obj = _s3.get_object(Bucket=settings.STORAGE_BUCKET, Key=key)
+    return obj["Body"]
+
+
 async def upload_text_as_pdf(markdown_content: str, key: str) -> str:
     """Render markdown content to PDF, upload to MinIO, and return the S3 key."""
     from reportlab.lib.pagesizes import A4

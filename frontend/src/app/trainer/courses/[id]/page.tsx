@@ -95,10 +95,15 @@ export default function CourseDetailPage() {
 
       {/* Admin review comments */}
       {hasComments && (
-        <div className="mb-6 border border-orange-200 bg-orange-50 rounded-xl p-4">
-          <p className="text-sm font-semibold text-orange-700 mb-2">Admin Feedback</p>
+        <div className="mb-6 border border-orange-300 bg-orange-50 rounded-xl p-4">
+          <p className="text-sm font-bold text-orange-700 mb-0.5">
+            ⚠ Admin sent this curriculum back for changes
+          </p>
+          <p className="text-xs text-orange-600 mb-3">
+            Please review the feedback below, update the curriculum, and resubmit.
+          </p>
           {course.review_comments.map((c, i) => (
-            <div key={i} className="text-sm text-orange-800 whitespace-pre-wrap mb-2 last:mb-0">
+            <div key={i} className="text-sm text-orange-800 whitespace-pre-wrap mb-2 last:mb-0 pl-3 border-l-2 border-orange-300">
               {c.body}
             </div>
           ))}

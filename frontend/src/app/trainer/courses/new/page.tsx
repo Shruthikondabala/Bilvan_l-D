@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
@@ -51,15 +51,22 @@ function CurriculumOutline({
   onChange: (c: CurriculumData) => void;
 }) {
   function updateSessionField(mi: number, si: number, field: keyof SessionData, value: string | number) {
-    const updated = structuredClone(curriculum);
-    (updated.modules[mi].sessions[si] as any)[field] = value;
-    onChange(updated);
+    const mods = curriculum.modules.map((m, mIdx) =>
+      mIdx !== mi ? m : {
+        ...m,
+        sessions: m.sessions.map((s, sIdx) =>
+          sIdx !== si ? s : { ...s, [field]: value }
+        ),
+      }
+    );
+    onChange({ ...curriculum, modules: mods });
   }
 
   function updateModuleTitle(mi: number, value: string) {
-    const updated = structuredClone(curriculum);
-    updated.modules[mi].title = value;
-    onChange(updated);
+    const mods = curriculum.modules.map((m, mIdx) =>
+      mIdx !== mi ? m : { ...m, title: value }
+    );
+    onChange({ ...curriculum, modules: mods });
   }
 
   return (
@@ -74,9 +81,9 @@ function CurriculumOutline({
         <div key={mi} className="border border-gray-200 rounded-lg overflow-hidden">
           {/* Module header */}
           <div className="bg-gray-50 border-b border-gray-200 px-3 py-2 flex items-center gap-2">
-            <span className="text-xs font-bold text-gray-400 w-5">M{mi + 1}</span>
+            <span className="text-xs font-bold text-gray-400 shrink-0">M{mi + 1}</span>
             <input
-              className="flex-1 text-sm font-semibold text-gray-800 bg-transparent border-none outline-none focus:bg-white focus:border focus:border-blue-300 focus:rounded px-1"
+              className="flex-1 text-sm font-semibold text-gray-800 bg-white border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
               value={mod.title}
               onChange={(e) => updateModuleTitle(mi, e.target.value)}
             />
@@ -87,26 +94,24 @@ function CurriculumOutline({
             {mod.sessions.map((s, si) => (
               <div key={si} className="px-3 py-2.5">
                 <div className="flex items-start gap-2">
-                  <span className="text-xs text-gray-400 mt-0.5 w-5 shrink-0">S{si + 1}</span>
-                  <div className="flex-1 flex flex-col gap-1">
+                  <span className="text-xs text-gray-400 mt-1 shrink-0">S{si + 1}</span>
+                  <div className="flex-1 flex flex-col gap-1.5">
                     <input
-                      className="text-sm font-medium text-gray-800 bg-transparent border-none outline-none focus:bg-white focus:border focus:border-blue-300 focus:rounded px-1 w-full"
+                      className="w-full text-sm font-medium text-gray-800 bg-white border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
                       value={s.title}
                       onChange={(e) => updateSessionField(mi, si, "title", e.target.value)}
                     />
-                    {s.objectives && (
-                      <input
-                        className="text-xs text-gray-500 bg-transparent border-none outline-none focus:bg-white focus:border focus:border-gray-300 focus:rounded px-1 w-full"
-                        value={s.objectives}
-                        onChange={(e) => updateSessionField(mi, si, "objectives", e.target.value)}
-                        placeholder="Objectives"
-                      />
-                    )}
+                    <input
+                      className="w-full text-xs text-gray-500 bg-white border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                      value={s.objectives ?? ""}
+                      onChange={(e) => updateSessionField(mi, si, "objectives", e.target.value)}
+                      placeholder="Objectives…"
+                    />
                     <div className="flex items-center gap-1">
                       <input
                         type="number"
-                        className="text-xs text-blue-600 bg-transparent border-none outline-none w-12 focus:border focus:border-blue-300 focus:rounded px-1"
-                        value={s.duration_min}
+                        className="w-16 text-xs text-blue-600 bg-white border border-gray-200 rounded px-2 py-1 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                        value={s.duration_min ?? 0}
                         onChange={(e) => updateSessionField(mi, si, "duration_min", parseInt(e.target.value) || 0)}
                       />
                       <span className="text-xs text-gray-400">min</span>
@@ -135,11 +140,28 @@ export default function NewCoursePage() {
   const [loading, setLoading] = useState(false);
   const [curriculum, setCurriculum] = useState<CurriculumData | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  // Debounced auto-save — uses a ref so typing never triggers extra re-renders
+  const scheduleSave = useCallback((c: CurriculumData, id: string) => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveStatus("saving");
+    saveTimerRef.current = setTimeout(async () => {
+      try {
+        await api.post(`/trainer/courses/${id}/curriculum/save`, { modules: c.modules });
+        setSaveStatus("saved");
+      } catch {
+        setSaveStatus("idle");
+      }
+    }, 800);
+  }, []);
 
   async function handleCreateCourse() {
     const res = await api.post("/trainer/courses", { title, description, technology });
@@ -167,7 +189,11 @@ export default function NewCoursePage() {
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      if (parsed) setCurriculum(parsed);
+      if (parsed) {
+        setCurriculum(parsed);
+        const id = cid || courseId;
+        if (id) scheduleSave(parsed, id);
+      }
     } finally {
       setLoading(false);
     }
@@ -194,10 +220,14 @@ export default function NewCoursePage() {
   async function handleSubmit() {
     if (!curriculum || !courseId) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       await api.post(`/trainer/courses/${courseId}/curriculum/save`, { modules: curriculum.modules });
       await api.post(`/trainer/courses/${courseId}/submit`);
       router.push("/trainer/courses");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setSubmitError(msg || "Submission failed. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -263,23 +293,32 @@ export default function NewCoursePage() {
       <div className="flex items-center justify-between mb-4 shrink-0">
         <div>
           <h1 className="text-lg font-bold text-gray-900">{title}</h1>
-          <p className="text-xs text-gray-400">{technology}</p>
+          <p className="text-xs text-gray-400">
+            {technology}
+            {saveStatus === "saving" && <span className="ml-2 text-gray-400 italic">Saving…</span>}
+            {saveStatus === "saved" && <span className="ml-2 text-green-500">✓ Saved</span>}
+          </p>
         </div>
-        <div className="flex gap-2">
-          <button
-            onClick={handleRegenerate}
-            disabled={loading}
-            className="border border-gray-300 text-gray-600 text-sm px-4 py-2 rounded-lg hover:bg-gray-50 disabled:opacity-40"
-          >
-            Regenerate
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={!curriculum || submitting}
-            className="bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-40"
-          >
-            {submitting ? "Submitting…" : "Submit for Review"}
-          </button>
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex gap-2">
+            <button
+              onClick={handleRegenerate}
+              disabled={loading}
+              className="border border-gray-300 text-gray-600 text-sm px-4 py-2 rounded-lg hover:bg-gray-50 disabled:opacity-40"
+            >
+              Regenerate
+            </button>
+            <button
+              onClick={handleSubmit}
+              disabled={!curriculum || submitting}
+              className="bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-40"
+            >
+              {submitting ? "Submitting…" : "Submit for Review"}
+            </button>
+          </div>
+          {submitError && (
+            <p className="text-xs text-red-600">{submitError}</p>
+          )}
         </div>
       </div>
 
@@ -352,7 +391,10 @@ export default function NewCoursePage() {
             {curriculum ? (
               <CurriculumOutline
                 curriculum={curriculum}
-                onChange={setCurriculum}
+                onChange={(c) => {
+                  setCurriculum(c);
+                  if (courseId) scheduleSave(c, courseId);
+                }}
               />
             ) : (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-gray-400">
