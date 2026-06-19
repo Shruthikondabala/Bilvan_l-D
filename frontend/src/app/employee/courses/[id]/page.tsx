@@ -13,6 +13,14 @@ interface AssessmentInfo {
   score: number | null;
 }
 
+interface CourseNote {
+  id: string;
+  title: string;
+  original_filename: string;
+  url: string;
+  uploaded_at: string;
+}
+
 interface Course {
   id: string;
   title: string;
@@ -29,11 +37,15 @@ export default function EmployeeCourseDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [course, setCourse] = useState<Course | null>(null);
+  const [notes, setNotes] = useState<CourseNote[]>([]);
 
   useEffect(() => {
     api.get(`/employee/courses/${id}`)
       .then((r) => setCourse(r.data))
       .catch(() => router.push("/employee"));
+    api.get(`/employee/courses/${id}/notes`)
+      .then((r) => setNotes(r.data))
+      .catch(() => {});
   }, [id]);
 
   if (!course) return <div className="text-gray-400 text-sm p-6">Loading…</div>;
@@ -110,6 +122,36 @@ export default function EmployeeCourseDetailPage() {
           >
             Give Feedback
           </button>
+        </div>
+      )}
+
+      {/* Course Notes from Trainer */}
+      {notes.length > 0 && (
+        <div className="mb-6">
+          <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Course Notes</h2>
+          <div className="flex flex-col gap-2">
+            {notes.map((note) => (
+              <div key={note.id} className="flex items-center justify-between border border-gray-200 rounded-xl px-4 py-3 bg-white">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="text-lg">📄</span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-gray-800 truncate">{note.original_filename}</p>
+                    <p className="text-xs text-gray-400">
+                      Uploaded {new Date(note.uploaded_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={note.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-blue-600 hover:underline shrink-0 ml-4"
+                >
+                  Download
+                </a>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

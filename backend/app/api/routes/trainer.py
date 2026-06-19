@@ -732,6 +732,92 @@ async def upload_transcript(
     }
 
 
+# --- Course Notes ---
+
+@router.post("/courses/{course_id}/notes")
+async def upload_course_note(
+    course_id: uuid.UUID,
+    file: UploadFile = File(...),
+    trainer: User = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Course).where(Course.id == course_id, Course.trainer_id == trainer.id))
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    from app.models.course_note import CourseNote
+    from app.services.storage import store_file
+
+    file_bytes = await file.read()
+    filename = file.filename or "note"
+    key = f"course_notes/{course_id}/{uuid.uuid4()}_{filename}"
+    store_file(file_bytes, key, file.content_type or "application/octet-stream")
+
+    note = CourseNote(
+        course_id=course_id,
+        trainer_id=trainer.id,
+        title=filename,
+        file_key=key,
+        original_filename=filename,
+    )
+    db.add(note)
+    await db.commit()
+    await db.refresh(note)
+    return {"id": str(note.id), "title": note.title, "uploaded_at": note.uploaded_at.isoformat()}
+
+
+@router.get("/courses/{course_id}/notes")
+async def list_course_notes(
+    course_id: uuid.UUID,
+    trainer: User = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(Course).where(Course.id == course_id, Course.trainer_id == trainer.id))
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    from app.models.course_note import CourseNote
+    from app.services.storage import get_presigned_url
+
+    notes_result = await db.execute(
+        select(CourseNote).where(CourseNote.course_id == course_id).order_by(CourseNote.uploaded_at.desc())
+    )
+    return [
+        {
+            "id": str(n.id),
+            "title": n.title,
+            "original_filename": n.original_filename,
+            "url": get_presigned_url(n.file_key),
+            "uploaded_at": n.uploaded_at.isoformat(),
+        }
+        for n in notes_result.scalars()
+    ]
+
+
+@router.delete("/courses/{course_id}/notes/{note_id}")
+async def delete_course_note(
+    course_id: uuid.UUID,
+    note_id: uuid.UUID,
+    trainer: User = Depends(require_trainer),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.course_note import CourseNote
+
+    result = await db.execute(
+        select(CourseNote).where(
+            CourseNote.id == note_id,
+            CourseNote.course_id == course_id,
+            CourseNote.trainer_id == trainer.id,
+        )
+    )
+    note = result.scalar_one_or_none()
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    await db.delete(note)
+    await db.commit()
+    return {"status": "deleted"}
+
+
 @router.get("/courses/{course_id}/session-assessments")
 async def get_session_assessments(
     course_id: uuid.UUID,

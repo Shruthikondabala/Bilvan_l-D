@@ -6,6 +6,7 @@ from app.models.enrollment import Enrollment, EnrollmentStatus, MandatoryTrainin
 from app.models.attendance import Attendance, AttendanceStatus
 from app.models.feedback import CourseFeedback, TrainerFeedback, AIFeedbackSummary
 from app.models.note import Note
+from app.models.course_note import CourseNote
 from app.models.notification import Notification
 from app.models.review import ReviewComment, Invitation
 
@@ -18,6 +19,7 @@ __all__ = [
     "Attendance", "AttendanceStatus",
     "CourseFeedback", "TrainerFeedback", "AIFeedbackSummary",
     "Note",
+    "CourseNote",
     "Notification",
     "ReviewComment", "Invitation",
 ]

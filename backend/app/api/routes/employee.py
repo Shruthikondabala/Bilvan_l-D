@@ -125,6 +125,38 @@ async def get_course_detail(
     }
 
 
+# --- Course Notes (trainer-uploaded, visible to enrolled employees) ---
+
+@router.get("/courses/{course_id}/notes")
+async def get_course_notes(
+    course_id: uuid.UUID,
+    employee: User = Depends(require_employee),
+    db: AsyncSession = Depends(get_db),
+):
+    enrollment_result = await db.execute(
+        select(Enrollment).where(Enrollment.course_id == course_id, Enrollment.employee_id == employee.id)
+    )
+    if not enrollment_result.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not enrolled in this course")
+
+    from app.models.course_note import CourseNote
+    from app.services.storage import get_presigned_url
+
+    notes_result = await db.execute(
+        select(CourseNote).where(CourseNote.course_id == course_id).order_by(CourseNote.uploaded_at.desc())
+    )
+    return [
+        {
+            "id": str(n.id),
+            "title": n.title,
+            "original_filename": n.original_filename,
+            "url": get_presigned_url(n.file_key),
+            "uploaded_at": n.uploaded_at.isoformat(),
+        }
+        for n in notes_result.scalars()
+    ]
+
+
 # --- Assessments ---
 
 @router.get("/assessments")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
@@ -30,6 +30,14 @@ interface Course {
   review_comments: { body: string; created_at: string }[];
 }
 
+interface CourseNote {
+  id: string;
+  title: string;
+  original_filename: string;
+  url: string;
+  uploaded_at: string;
+}
+
 const STATUS_STYLES: Record<string, string> = {
   draft: "bg-gray-100 text-gray-600",
   in_review: "bg-yellow-100 text-yellow-700",
@@ -45,8 +53,13 @@ export default function CourseDetailPage() {
   const [course, setCourse] = useState<Course | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const [notes, setNotes] = useState<CourseNote[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     api.get(`/trainer/courses/${id}`).then((r) => setCourse(r.data)).catch(() => router.push("/trainer/courses"));
+    api.get(`/trainer/courses/${id}/notes`).then((r) => setNotes(r.data)).catch(() => {});
   }, [id]);
 
   async function handleSubmit() {
@@ -57,6 +70,29 @@ export default function CourseDetailPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleNoteUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      await api.post(`/trainer/courses/${id}/notes`, form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const list = await api.get(`/trainer/courses/${id}/notes`);
+      setNotes(list.data);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function handleNoteDelete(noteId: string) {
+    await api.delete(`/trainer/courses/${id}/notes/${noteId}`);
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
   }
 
   if (!course) {
@@ -153,6 +189,62 @@ export default function CourseDetailPage() {
           ))}
         </div>
       )}
+
+      {/* Course Notes */}
+      <div className="mt-8">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Course Notes</h2>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="text-sm bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+          >
+            {uploading ? "Uploading…" : "+ Upload Note"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={handleNoteUpload}
+          />
+        </div>
+
+        {notes.length === 0 ? (
+          <div className="border border-dashed border-gray-200 rounded-xl p-6 text-center">
+            <p className="text-sm text-gray-400">No notes uploaded yet. Upload files for enrolled employees to access.</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {notes.map((note) => (
+              <div key={note.id} className="flex items-center justify-between border border-gray-200 rounded-xl px-4 py-3 bg-white">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="text-lg">📄</span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-gray-800 truncate">{note.original_filename}</p>
+                    <p className="text-xs text-gray-400">{new Date(note.uploaded_at).toLocaleDateString()}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 ml-4">
+                  <a
+                    href={note.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    Download
+                  </a>
+                  <button
+                    onClick={() => handleNoteDelete(note.id)}
+                    className="text-xs text-red-500 hover:text-red-700"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
